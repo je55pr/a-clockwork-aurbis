@@ -14,6 +14,8 @@ public partial class TerrainBrowser : Node3D
     public bool FirstPersonLab { get; set; }
     private Vector3? _firstPersonSpawn;
     private CharacterBody3D? _firstPersonPlayer;
+    private Vector3 _initialPlayerPosition;
+    private bool _streetStartSelected;
     private EsoArchive _archive = null!;
     private OodleDecoder _decoder = null!;
     private IReadOnlyList<TerrainBundle> _bundles = null!;
@@ -107,6 +109,7 @@ public partial class TerrainBrowser : Node3D
     private bool _bestView;
     public bool IsBestView => _bestView;
     private CanvasLayer? _simpleHud;
+    private Label? _simpleHelp;
     private Label? _sceneLabel;
     private uint? _activeDetailSectionId;
     private bool _activeDetailCloseUp;
@@ -915,6 +918,7 @@ void fragment() {
         help.AddThemeFontSizeOverride("font_size",11);
         help.Modulate=new Color(0.75f,0.82f,0.88f);
         content.AddChild(help);
+        _simpleHelp=help;
     }
 
     // Sample source elevations at the selected position; the camera is
@@ -970,6 +974,21 @@ void fragment() {
         _terrainRoot.GetNodeOrNull<SourcePropLayer>("SourcePlacedProps")?
             .TrackPlayerCollision(player);
         _firstPersonPlayer = player;
+        if (_population is { IsAmbientPreview: true } population)
+        {
+            var arms = player.GetNode<FirstPersonArms>("FirstPersonArms");
+            population.CrowdReady = crowd =>
+            {
+                bool wasEquipped = arms.HasArms;
+                arms.Equip(crowd);
+                if (!wasEquipped && arms.HasArms && _simpleHelp != null)
+                {
+                    _simpleHelp.Text += arms.CanCast ? " | Left-click strike | Q Crystal Fragments" : " | Left-click strike";
+                    if (arms.WeaponControls.Length > 0) _simpleHelp.Text += $"\n{arms.WeaponControls} | V show/hide weapons";
+                }
+            };
+        }
+        _initialPlayerPosition = player.GlobalPosition;
         if (_camera != null)
             _camera.Current = false;
         player.GetNode<Camera3D>("Head/Camera3D").Current = true;
@@ -977,6 +996,49 @@ void fragment() {
         if (_terrainUiLayer != null) _terrainUiLayer.Visible = false;
         GD.Print($"FIRST PERSON WALK: original Auridon section {_activeDetailSectionId}, " +
             $"source terrain + props/NPCs, spawn={spawn}");
+    }
+
+    private void PlacePlayerAtPopulatedStreet(PopulationPlaceholderLayer population)
+    {
+        if(_streetStartSelected||_firstPersonPlayer==null||!population.IsAmbientPreview)return;
+        var travel=_firstPersonPlayer.GlobalPosition-_initialPlayerPosition;
+        travel.Y=0f;
+        if(travel.LengthSquared()>1.5f*1.5f)
+        {
+            _streetStartSelected=true;
+            return;
+        }
+        if(!population.TryGetStreetStart(out var feet,out float facing))return;
+        _streetStartSelected=true;
+        _firstPersonPlayer.GlobalPosition=population.ToGlobal(feet);
+        _firstPersonPlayer.Velocity=Vector3.Zero;
+        _firstPersonPlayer.Rotation=new Vector3(0f,facing,0f);
+        _firstPersonPlayer.GetNode<Node3D>("Head").Rotation=Vector3.Zero;
+        GD.Print($"VULKHEL GUARD STREET START {_firstPersonPlayer.GlobalPosition}");
+    }
+
+    private void SetAmbientPreviewDaylight(Node3D terrain)
+    {
+        foreach (string name in new[] { "TerrainInspectionSun", "TerrainInspectionAmbient" })
+        {
+            if (terrain.GetNodeOrNull(name) is not Node inspection) continue;
+            terrain.RemoveChild(inspection);
+            inspection.QueueFree();
+        }
+        var lights = GetParent().GetParent()?.GetChildren();
+        if (lights == null) return;
+        if (lights.OfType<WorldEnvironment>().FirstOrDefault()?.Environment is { } environment)
+        {
+            environment.BackgroundColor = new Color("#7996ad");
+            environment.AmbientLightColor = new Color("#fff9f1");
+            environment.AmbientLightEnergy = 0.72f;
+        }
+        if (lights.OfType<DirectionalLight3D>().FirstOrDefault() is { } sun)
+        {
+            sun.LightEnergy = 0.40f;
+            sun.LightSpecular = 0.18f;
+            sun.ShadowEnabled = false;
+        }
     }
 
     private void ShowBestAvailableScene()
@@ -1216,6 +1278,7 @@ void fragment() {
                 {
                     var population=new PopulationPlaceholderLayer {Name="AuridonNpcPlaceholders"};
                     population.Setup(_archive,_decoder,bundle,props,result.LowestHeight,tileX,tileZ);
+                    if(FirstPersonLab&&population.IsAmbientPreview)SetAmbientPreviewDaylight(root);
                     population.ConfigureFirstPersonAim(FirstPersonLab);
                     population.EnableSourceHumanoids(FirstPersonLab);
                     population.SetDensity(_populationDensity);
@@ -1227,9 +1290,12 @@ void fragment() {
                         if(_terrainRoot!=root)return;
                         _populationMessage=message;
                         if(_sceneLabel!=null)_sceneLabel.Text=
-                            $"Southern Auridon approximate NPC population\n{message}";
+                            population.IsAmbientPreview?$"VULKHEL GUARD\n{message}"
+                                :$"Southern Auridon approximate NPC population\n{message}";
                         _briefStatus.Text=message;
-                        if(population.PlacedCount>0 && !_userChangedCamera && _showPopulation)
+                        if(FirstPersonLab&&population.IsAmbientPreview)
+                            PlacePlayerAtPopulatedStreet(population);
+                        else if(population.PlacedCount>0 && !_userChangedCamera && _showPopulation)
                             FocusPopulationView();
                         if(population.PlacedCount>0 &&
                             System.Environment.GetEnvironmentVariable("ESO_CAPTURE_AFTER_POPULATION")=="1")

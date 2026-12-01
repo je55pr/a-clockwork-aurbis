@@ -43,13 +43,17 @@ public sealed unsafe class OodleDecoder : IDisposable
         }
     }
 
-    public static OodleDecoder? FromEnvironment(string? locallyBuiltOoz = null)
+    internal static string? ResolveLibraryPath(string? locallyBuiltOoz)
     {
         string? path = Environment.GetEnvironmentVariable("ESO_OODLE_DLL");
         if (string.IsNullOrWhiteSpace(path))
             path = Environment.GetEnvironmentVariable("ESO_OOZ_DLL");
-        if (string.IsNullOrWhiteSpace(path))
-            path = locallyBuiltOoz;
+        return string.IsNullOrWhiteSpace(path) ? locallyBuiltOoz : path;
+    }
+
+    public static OodleDecoder? FromEnvironment(string? locallyBuiltOoz = null)
+    {
+        string? path = ResolveLibraryPath(locallyBuiltOoz);
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             return null;
         return new OodleDecoder(path);

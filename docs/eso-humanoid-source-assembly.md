@@ -10,6 +10,57 @@ report cross-checks two read-only live ESO material-path inventories
 against original Granny meshes and recovered hair DDS quartets. It does
 **not** establish authoritative selected-character draw-call bindings.
 
+## Mephala appearance and walk preview
+
+Open the existing lab with `./Launch-ESOTest.ps1 -OriginalHumanoid601AssemblyLab`.
+Press **W** for the `GEN_Walk` retarget, **Space** to pause, and
+**B** to compare the original costume with the raw assembly and source hair.
+The launcher can read `install` and `decoder` from the ignored
+`.research/eso-local.json`. Existing `ESO_ROOT`, `ESO_OODLE_DLL` and
+`ESO_OOZ_DLL` settings take precedence.
+
+The original Mephala appearance (8343) selects seven 601 body parts,
+the Mephala belt and helmet, and explicitly disables lower-leg slot 10.
+Rendering that slot in the raw assembly exposed overlapping lower-layer
+geometry during the walk. Original appearance metadata in category 88,
+body selection in category 294 and material record `000033A3` in category
+80 link the wearable pieces to the same archived 1024×512
+diffuse, normal, specular and tint-mask maps. Godot uses these textures
+with its own shading and cutout settings. The raw reference still exposes
+all eight individually sourced body parts and the separately sourced
+hair appearance 13286.
+
+The body, belt, helmet and robe retain their original skin weights and
+inverse binds. The helmet follows the body on its separately authored
+rest rig. The robe blends in movement from the native robe controls.
+The walk smoke covers the body and helmet motion, the disabled lower layer,
+the source/raw toggle, pausing and restoration of authored rest.
+
+## Nearby world humanoids
+
+The first-person population can promote a nearby male town-clothes NPC
+with the source-compatible style-three haircut into a skinned actor.
+The supported preview appearance uses the seven original Daggerfall
+Covenant Diplomat pieces and their D/N/S/T maps from appearance 13444,
+alongside the four original hairstyle maps from appearance 13286.
+Six costume pieces share source-authored dyes 809, 848 and 621.
+The Godot material combines those colors with the original mask, using
+Godot's own blend and lighting. The generic hand material retains its
+archived appearance.
+The clothed model stays the same through the static-to-skinned handoff.
+This is a preview outfit choice. A named NPC's in-game wardrobe assignment
+and face materials still require character-specific source data.
+The body and head preserve their distinct authored rests. Five shared
+neck and head controls transfer the rest-relative motion between them.
+The actor idles and patrols along checked level-enough terrain, keeps
+its hover target in sync and restores its static batch slots when the
+camera moves away.
+
+The normal Auridon view needs its local source population export and a
+current model name index. Set `ESO_POPULATION_PREVIEW_PATH` to choose an
+alternate roster file. The nearby motion regression can test the same
+actor renderer on a small controlled stage using locally installed assets.
+
 ## Confirmed archive relationships
 
 - Animation skeleton `0x000020A2`: original 202-bone
@@ -278,8 +329,9 @@ Important negative checks:
   assembly smoke test rejects this cross-family combination.
 - The 110 `601` customization bones and the separate 202-bone
   `GrannyRootBone` animation skeleton share **zero exact bone
-  names**. The game-specific customization-to-animation bridge is
-  therefore still required to make this ordinary body walk.
+  names**. The Godot preview uses an explicit joint map. ESO's
+  customization-to-animation bridge is still needed to match in-game
+  deformation and clothing behavior.
 - We cannot identify genuine skin, eye, hair or armour DDS runtime
   references from these body-part GR2s alone.
 

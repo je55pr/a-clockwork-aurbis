@@ -16,6 +16,7 @@ public partial class NpcHoverInspector : CanvasLayer
     private SourceGeometryRaycaster _scenery = null!;
     private Func<bool>? _canHover;
     private readonly List<NpcHoverPicker.Target> _targets = new();
+    private readonly Dictionary<string, int> _targetIndices = new();
     private readonly List<PopulationSpawnPlanner.Placement> _placements = new();
     private IReadOnlyDictionary<string, JsonElement> _people =
         new Dictionary<string, JsonElement>();
@@ -27,6 +28,7 @@ public partial class NpcHoverInspector : CanvasLayer
     private RichTextLabel _content = null!;
     private ScrollContainer _scroller = null!;
     private Label _hint = null!;
+    private HBoxContainer _actions = null!;
     private Button _rawArticle = null!;
     private Button _sourceButton = null!;
 
@@ -36,6 +38,7 @@ public partial class NpcHoverInspector : CanvasLayer
     private bool _enabled = true;
     private bool _firstPersonAim;
     private bool _testHold;
+    private bool _ambientCard;
     private NpcHoverDetails.Card _card;
     private Vector2 _lastCursor;
 
@@ -132,6 +135,7 @@ public partial class NpcHoverInspector : CanvasLayer
         _scroller.AddChild(_content);
 
         var actions = new HBoxContainer();
+        _actions = actions;
         actions.AddThemeConstantOverride("separation", 7);
         actions.MouseFilter = Control.MouseFilterEnum.Ignore;
         content.AddChild(actions);
@@ -175,15 +179,23 @@ public partial class NpcHoverInspector : CanvasLayer
         IReadOnlyDictionary<string, JsonElement> sourcePeople)
     {
         _targets.Clear();
+        _targetIndices.Clear();
         _placements.Clear();
         _cache.Clear();
         _people = sourcePeople;
         foreach (var p in spawns)
         {
+            _targetIndices[p.Id] = _targets.Count;
             _placements.Add(p);
             _targets.Add(new NpcHoverPicker.Target(p.Id, p.Position));
         }
         Clear();
+    }
+
+    internal void UpdatePosition(string id, Vector3 position)
+    {
+        if (_targetIndices.TryGetValue(id, out int index))
+            _targets[index] = _targets[index] with { Feet = position };
     }
 
     // The first-person camera aims through the centre of the viewport while
@@ -298,6 +310,9 @@ public partial class NpcHoverInspector : CanvasLayer
         _pinned = false;
         _showArticle = false;
         var placement = _placements[index];
+        _people.TryGetValue(placement.Id,out var profile);
+        _ambientCard=profile.ValueKind==JsonValueKind.Object &&
+            profile.TryGetProperty("previewResident",out var marker)&&marker.ValueKind==JsonValueKind.True;
         if (!_cache.TryGetValue(placement.Id, out _card))
         {
             if (_people.TryGetValue(placement.Id, out var person))
@@ -309,9 +324,8 @@ public partial class NpcHoverInspector : CanvasLayer
                     "No individual NPC source record was collected for it.\n" +
                     $"Preview district: {placement.Place}",
                     null, null);
-            if(_firstPersonAim && EsoHumanoidVisualLayer.CanUseHumanoidBody(placement.Race))
+            if(_firstPersonAim && !_ambientCard && EsoHumanoidVisualLayer.CanUseHumanoidBody(placement.Race))
             {
-                _people.TryGetValue(placement.Id,out var profile);
                 int kit=EsoHumanoidWardrobe.Choose(placement.Id,profile);
                 int hair=(PopulationSpawnPlanner.StableHash(placement.Id+":hair-model")/127)%4;
                 int armourStyle=EsoHumanoidWardrobe.ArmourStyle(placement.Id);
@@ -327,9 +341,12 @@ public partial class NpcHoverInspector : CanvasLayer
         _title.Text = _card.Title;
         _subtitle.Text = _card.Subtitle;
         _content.Text = _card.Body;
+        _actions.Visible = !_ambientCard;
+        _hint.Visible = !_ambientCard;
+        _scroller.CustomMinimumSize = new Vector2(0f,_ambientCard?25f:75f);
         _scroller.ScrollVertical = 0;
         _hint.Text = _firstPersonAim
-            ? "Look away to dismiss. Esc releases the cursor; click to recapture."
+            ? (_card.SourceUrl==null ? "Look away to dismiss" : "Look away to dismiss. Esc releases the cursor; click to recapture.")
             : "Click the NPC to pin, then scroll for all collected details.";
         SetInteractive(false);
         _panel.Visible = true;
@@ -346,8 +363,8 @@ public partial class NpcHoverInspector : CanvasLayer
     {
         if (!_panel.Visible) return;
         Vector2 viewport = GetViewport().GetVisibleRect().Size;
-        float width = Math.Min(viewport.X - 16f, _pinned ? 490f : 365f);
-        float height = Math.Min(viewport.Y - 18f, _pinned ? 540f : 305f);
+        float width = Math.Min(viewport.X - 16f, _ambientCard ? 250f : _pinned ? 490f : 365f);
+        float height = Math.Min(viewport.Y - 18f, _ambientCard ? 96f : _pinned ? 540f : 305f);
         _panel.Size = new Vector2(width, height);
 
         float x = cursor.X + 20f;

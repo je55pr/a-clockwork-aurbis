@@ -63,6 +63,44 @@ func _check() -> void:
         push_error("Source-haired original ESO humanoid failed to assemble")
         quit(1)
         return
+
+    var lower_legs: MeshInstance3D = skel.get_node("Original601_LegsLower_601")
+    var torso: MeshInstance3D = skel.get_node("Original601_Torso_601")
+    var body_material := torso.material_override as ShaderMaterial
+    var belt: MeshInstance3D = scene.get_node_or_null("OriginalMephalaAccessories/Original8343Belt")
+    if (
+        not scene.HasSourceBodyMaterial or not scene.SourceAppearanceActive or lower_legs.visible
+        or hair.visible or body_material == null or belt == null
+        or not belt.is_visible_in_tree() or belt.material_override != body_material
+    ):
+        push_error("The Mephala appearance must draw its sourced materials and hide its disabled layer")
+        quit(1)
+        return
+    for channel in ["original_diffuse", "original_normal", "original_specular", "original_tint_mask"]:
+        var source_texture := body_material.get_shader_parameter(channel) as Texture2D
+        if source_texture == null or source_texture.get_width() != 1024 or source_texture.get_height() != 512:
+            push_error("The Mephala body is missing its source DDS channel " + channel)
+            quit(1)
+            return
+    var body_key := InputEventKey.new()
+    body_key.keycode = KEY_B
+    body_key.pressed = true
+    scene._Input(body_key)
+    if (
+        scene.SourceAppearanceActive or not lower_legs.visible or not hair.visible or belt.is_visible_in_tree()
+        or torso.material_override == body_material
+    ):
+        push_error("Raw body mode did not restore the authored mesh slots")
+        quit(1)
+        return
+    scene._Input(body_key)
+    if (
+        not scene.SourceAppearanceActive or lower_legs.visible or hair.visible
+        or torso.material_override != body_material
+    ):
+        push_error("Mephala appearance toggle did not restore the original source recipe")
+        quit(1)
+        return
     for bind in range(hair.skin.get_bind_count()):
         var bone: int = hair.skin.get_bind_bone(bind)
         if bone < 0 or bone >= skel.get_bone_count() \
@@ -70,8 +108,8 @@ func _check() -> void:
             push_error("Authentic hairstyle-to-head inverse rest became incompatible")
             quit(1)
             return
-    if not scene.HasOriginalHairDdsCandidate or not scene.OriginalHairDdsVisible:
-        push_error("Original source hairstyle candidate DDS material missing")
+    if not scene.HasSourceHairMaterial or not scene.OriginalHairDdsVisible:
+        push_error("Original source hairstyle appearance material missing")
         quit(1)
         return
     var original_material: ShaderMaterial = hair.material_override as ShaderMaterial
@@ -133,5 +171,5 @@ func _check() -> void:
         push_error("Original humanoid 601 rest inspection zoom broken")
         quit(1)
         return
-    print("PASS original ESO 601 full humanoid: 8 real body parts / 6751 vertices / original 2491-vertex hair (10/10 binds) / 110 merged customization bones / 98 identical source rests and parents; native skins; four source DDS channels; red-mask Y toggle; zoom; no guessed animation")
+    print("PASS original ESO 601 rest, Mephala material and visibility recipe, source hair, tint diagnostic and zoom")
     quit(0)

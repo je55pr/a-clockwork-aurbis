@@ -3,6 +3,7 @@ param(
     [switch]$ForceBuild,
     [switch]$FirstPersonLab,
     [switch]$ModelLab,
+    [switch]$HumanoidNpcLab,
     [switch]$RigLab,
     [switch]$WalkComparisonLab,
     [switch]$HybridHeadLab,
@@ -97,6 +98,23 @@ function Get-SourceFingerprint([string]$root) {
 }
 
 try {
+    $sourceConfig = Join-Path $projectRoot '.research\eso-local.json'
+    if (Test-Path -LiteralPath $sourceConfig -PathType Leaf) {
+        $source = Get-Content -LiteralPath $sourceConfig -Raw | ConvertFrom-Json
+        if (-not $env:ESO_ROOT -and $source.install) {
+            $env:ESO_ROOT = $source.install
+        }
+        if (-not $env:ESO_OODLE_DLL -and -not $env:ESO_OOZ_DLL -and $source.decoder) {
+            $env:ESO_OOZ_DLL = $source.decoder
+        }
+    }
+    if ($env:ESO_ROOT -and -not $env:ESO_GRANNY_DLL) {
+        $installedGranny = Join-Path $env:ESO_ROOT 'game\client\granny2_x64.dll'
+        if (Test-Path -LiteralPath $installedGranny -PathType Leaf) {
+            $env:ESO_GRANNY_DLL = $installedGranny
+        }
+    }
+
     if (-not (Test-Path -LiteralPath $projectFile -PathType Leaf)) {
         throw "Missing C# project: $projectFile"
     }
@@ -156,6 +174,7 @@ try {
     $arguments = '--path "' + $projectRoot + '"'
     if ($FirstPersonLab) { $arguments += ' "res://scenes/first_person_lab.tscn"' }
     if ($ModelLab) { $arguments += ' "res://scenes/model_animation_lab.tscn"' }
+    if ($HumanoidNpcLab) { $arguments += ' "res://scenes/humanoid_npc_lab.tscn"' }
     # The default rig lab contains only native ESO poses. Explicit legacy
     # mode preserves the earlier experimental prosthetic-face/gait tests.
     if ($RigLab) { $arguments += ' "res://scenes/eso_native_animation_lab.tscn"' }

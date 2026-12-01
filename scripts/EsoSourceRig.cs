@@ -31,7 +31,7 @@ internal sealed class EsoSourceRig
         Indices=indices;Weights=weights;
     }
 
-    private static Transform3D ReadMatrix(JsonElement element)
+    internal static Transform3D ReadMatrix(JsonElement element)
     {
         var m=element.EnumerateArray().Select(x=>x.GetSingle()).ToArray();
         if(m.Length!=16 || m.Any(x=>!float.IsFinite(x)))
@@ -47,7 +47,7 @@ internal sealed class EsoSourceRig
         return new Transform3D(basis,new Vector3(m[12],m[13],m[14]));
     }
 
-    internal static EsoSourceRig Read(string path)
+    internal static EsoSourceRig Read(string path, bool worldDeltaSkin = false)
     {
         if(new FileInfo(path).Length is <100 or >8_000_000)
             throw new InvalidDataException("Source rig cache size out of range");
@@ -60,7 +60,7 @@ internal sealed class EsoSourceRig
         var skeletons=root.GetProperty("RigSkeletons");
         if(rigMeshes.GetArrayLength()!=1 || skeletons.GetArrayLength()!=1)
             throw new InvalidDataException("Expected a single source mesh and skeleton");
-        return ReadElements(rigMeshes[0],skeletons[0]);
+        return ReadElements(rigMeshes[0],skeletons[0],worldDeltaSkin);
     }
 
     /// <summary>
@@ -90,12 +90,12 @@ internal sealed class EsoSourceRig
         return ReadElements(meshes[0],targets[0]);
     }
 
-    private static EsoSourceRig ReadElements(JsonElement mesh,JsonElement skeleton)
+    private static EsoSourceRig ReadElements(JsonElement mesh,JsonElement skeleton,bool worldDeltaSkin=false)
     {
         var bones=new List<Bone>();
         foreach(var bone in skeleton.GetProperty("Bones").EnumerateArray())
         {
-            if(bones.Count>=256)throw new InvalidDataException("Too many bones");
+            if(bones.Count>=(worldDeltaSkin?512:256))throw new InvalidDataException("Too many bones");
             int parent=bone.GetProperty("Parent").GetInt32();
             if(parent>=bones.Count || parent< -1)
                 throw new InvalidDataException("Invalid source bone parent ordering");
@@ -107,8 +107,10 @@ internal sealed class EsoSourceRig
         }
         var names=mesh.GetProperty("BindingNames")
             .EnumerateArray().Select(x=>x.GetString()??"").ToArray();
-        if(names.Length is <1 or >256 ||
-            names.Any(name=>!bones.Any(b=>b.Name==name)))
+        // Some clothing sources have a partial embedded rig. A world-delta
+        // skin resolves named controls across parts without using their rests.
+        if(names.Length is <1 or >256 || names.Any(string.IsNullOrEmpty) ||
+            (!worldDeltaSkin && names.Any(name=>!bones.Any(b=>b.Name==name))))
             throw new InvalidDataException("Source mesh binding not in skeleton");
         int vertices=mesh.GetProperty("Vertices").GetArrayLength();
         if(vertices is <3 or >100000)
@@ -308,7 +310,9 @@ internal sealed class EsoSourceRig
                 throw new InvalidDataException(
                     $"Original accessory skin {name} absent from merged source anatomy");
             Transform3D original=Bones[source].InverseWorld;
-            Transform3D merged=skeleton.GetBoneGlobalPose(target).AffineInverse();
+            // An accessory can be attached while the character is animated.
+            // Its inverse bind must match the authored rest, which the pose does not change.
+            Transform3D merged=skeleton.GetBoneGlobalRest(target).AffineInverse();
             float error=Math.Max(Math.Abs(original.Origin.X-merged.Origin.X),
                 Math.Max(Math.Abs(original.Origin.Y-merged.Origin.Y),
                     Math.Abs(original.Origin.Z-merged.Origin.Z)));

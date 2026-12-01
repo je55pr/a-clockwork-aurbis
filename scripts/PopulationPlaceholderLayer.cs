@@ -37,6 +37,8 @@ public partial class PopulationPlaceholderLayer : Node3D
     private int _placed,_requested,_renderedHumanoids;
     public int PlacedCount=>_placed;
     public int SourceNpcCount=>_town.Count;
+    public bool IsAmbientPreview {get;private set;}
+    internal Action<EsoVulkhelCrowd>? CrowdReady { get; set; }
     public Vector3? SuggestedCameraEye {get;private set;}
     public Vector3? SuggestedCameraTarget {get;private set;}
     public Vector3? SuggestedDockCameraEye {get;private set;}
@@ -53,12 +55,17 @@ public partial class PopulationPlaceholderLayer : Node3D
         _decoder=decoder;
         _surface=new PopulationTerrainSampler(archive,decoder,bundle,lowestHeight,
             tileX,tileZ,props.HarbourWaterCandidate);
-        string file=ProjectSettings.GlobalizePath("res://.research/auridon-population.json");
+        string? configured=System.Environment.GetEnvironmentVariable("ESO_POPULATION_PREVIEW_PATH");
+        string file=string.IsNullOrWhiteSpace(configured)
+            ? ProjectSettings.GlobalizePath("res://.research/auridon-population.json")
+            : Path.GetFullPath(configured);
         if(!File.Exists(file))throw new FileNotFoundException(
             "Population preview data missing; run node tools/PopulationPreview/export.js",file);
         using var doc=JsonDocument.Parse(File.ReadAllText(file));
         if(doc.RootElement.GetProperty("schemaVersion").GetInt32()!=1)
             throw new InvalidDataException("Unknown Auridon population preview format");
+        IsAmbientPreview=doc.RootElement.TryGetProperty("ambientPreview",out var preview)&&
+            preview.ValueKind==JsonValueKind.True;
         foreach(var person in doc.RootElement.GetProperty("people").EnumerateArray())
         {
             if(!person.TryGetProperty("town",out var town)||town.ValueKind!=JsonValueKind.Object)
@@ -82,7 +89,7 @@ public partial class PopulationPlaceholderLayer : Node3D
             if(place.Contains("Vulkhel Guard Docks",StringComparison.OrdinalIgnoreCase))
                 _dockNpcIds.Add(id);
         }
-        GD.Print($"AURIDON POPULATION: {_town.Count} source-linked Vulkhel NPCs, "+
+        GD.Print($"AURIDON POPULATION: {_town.Count} {(IsAmbientPreview?"ambient":"source-linked")} Vulkhel NPCs, "+
             $"{_surface.SourceTiles} original ground tiles; provisional map anchors.");
     }
 
@@ -161,6 +168,7 @@ public partial class PopulationPlaceholderLayer : Node3D
         AuditPlacements(candidates,spawns,stats);
         _requested=stats.Requested;_placed=stats.Placed;
         int dockPlaced=spawns.Count(x=>_dockNpcIds.Contains(x.Id));
+        if(IsAmbientPreview)FaceNearbyResidents(spawns);
         ChooseCameraAmongCrowd(spawns);
         ChooseDockCamera(spawns);
         ChooseGuildCamera(spawns);
@@ -255,14 +263,68 @@ public partial class PopulationPlaceholderLayer : Node3D
             $"{_dockNpcIds.Count} dock-linked NPCs");
     }
 
-    private void Notify()=>Changed?.Invoke(
-        $"NPCs: {_placed}/{_requested} | original ESO humanoids: {_renderedHumanoids} | source town NPCs: {_town.Count} | "+
-        $"density: {_density:0.##}x | "+(_props.HasPreparedGeometry?"vertical source-mesh raycasts verified":"waiting for source meshes")+
-        " | positions approximate [N toggle, J density]");
+    private void Notify()=>Changed?.Invoke(IsAmbientPreview
+        ? (_renderedHumanoids>0?$"{_renderedHumanoids} residents":"Loading streets and residents…")
+        : $"NPCs: {_placed}/{_requested} | original ESO humanoids: {_renderedHumanoids} | source town NPCs: {_town.Count} | "+
+          $"density: {_density:0.##}x | "+(_props.HasPreparedGeometry?"vertical source-mesh raycasts verified":"waiting for source meshes")+
+          " | positions approximate [N toggle, J density]");
+
+    private void FaceNearbyResidents(List<PopulationSpawnPlanner.Placement> residents)
+    {
+        var paired=new bool[residents.Count];
+        for(int i=0;i<residents.Count;i++)
+        {
+            if(paired[i])continue;
+            var first=residents[i];
+            int closest=-1;
+            float range=5.2f;
+            for(int j=i+1;j<residents.Count;j++)
+            {
+                if(paired[j])continue;
+                var other=residents[j];
+                float distance=first.Position.DistanceTo(other.Position);
+                if(distance>=range||Mathf.Abs(first.Position.Y-other.Position.Y)>0.7f)continue;
+                if(_props.Raycaster.Intersects(first.Position+Vector3.Up,other.Position+Vector3.Up))continue;
+                (closest,range)=(j,distance);
+            }
+            if(closest<0)continue;
+            var second=residents[closest];
+            var forward=second.Position-first.Position;
+            float yaw=Mathf.Atan2(forward.X,forward.Z);
+            residents[i]=first with {Facing=yaw};
+            residents[closest]=second with {Facing=yaw+Mathf.Pi};
+            paired[i]=paired[closest]=true;
+        }
+    }
+
+    internal bool TryGetStreetStart(out Vector3 feet,out float yaw)
+    {
+        feet=default;
+        yaw=0f;
+        if(!IsAmbientPreview||_renderedHumanoids==0||
+            SuggestedCameraEye is not Vector3 eye||SuggestedCameraTarget is not Vector3 target)return false;
+        var forward=new Vector3(target.X-eye.X,0f,target.Z-eye.Z).Normalized();
+        var right=new Vector3(-forward.Z,0f,forward.X);
+        foreach(float distance in new[]{2.8f,4.2f,5.5f})
+        foreach(float side in new[]{0f,1.8f,-1.8f})
+        {
+            var point=eye-forward*distance+right*side;
+            if(PatrolGround(point.X,point.Z) is not float height)continue;
+            point.Y=height;
+            if(_visibleSpawns.Any(p=>p.Position.DistanceSquaredTo(point)<1.8f*1.8f)||
+                _props.Raycaster.Intersects(point+Vector3.Up*1.6f,target))continue;
+            var look=target-point;
+            feet=point+Vector3.Up*0.06f;
+            yaw=Mathf.Atan2(-look.X,-look.Z);
+            return true;
+        }
+        return false;
+    }
 
     private void ChooseCameraAmongCrowd(IReadOnlyList<PopulationSpawnPlanner.Placement> points)
     {
-        (SuggestedCameraEye,SuggestedCameraTarget)=FindVisibleCamera(points);
+        var street=IsAmbientPreview ? points.Where(p=>!_dockNpcIds.Contains(p.Id)).ToArray() : points;
+        (SuggestedCameraEye,SuggestedCameraTarget)=FindVisibleCamera(street);
     }
     private void ChooseDockCamera(IReadOnlyList<PopulationSpawnPlanner.Placement> points)
     {
@@ -357,12 +419,21 @@ public partial class PopulationPlaceholderLayer : Node3D
             p with {Position=ToGlobal(p.Position)}).ToArray(),_sourcePeople);
         var placeholders=new Node3D{Name="FallbackMannequins"};
         root.AddChild(placeholders);
-        BuildFallback(placeholders,points);
+        if (!IsAmbientPreview || !_sourceHumanoids) BuildFallback(placeholders,points);
         if (!_sourceHumanoids || points.Count==0) return;
         var characters=new EsoHumanoidVisualLayer{Name="OriginalESOHumanoidParts"};
         try
         {
             characters.Setup(_archive,_decoder,points,_sourcePeople);
+            characters.ConfigureNearbyMotion(PatrolGround,
+                (id, position) =>
+                {
+                    if (_models==root) _hoverInspector?.UpdatePosition(id,ToGlobal(position));
+                },IsAmbientPreview);
+            characters.CrowdReady = crowd =>
+            {
+                if (_models == root) CrowdReady?.Invoke(crowd);
+            };
             characters.Completed+=()=>
             {
                 if (_models!=root || !GodotObject.IsInstanceValid(placeholders)) return;
@@ -387,6 +458,12 @@ public partial class PopulationPlaceholderLayer : Node3D
             characters.Free();
             GD.PushWarning("ESO humanoid part preview unavailable: "+e.Message);
         }
+    }
+
+    private float? PatrolGround(float x,float z)
+    {
+        float? ground=_surface.GroundAt(x,z);
+        return ground is float y&&_props.Raycaster.OpenSkyToTerrain(x,z,y,0.75f) ? y : null;
     }
 
     private static void BuildFallback(Node3D root,

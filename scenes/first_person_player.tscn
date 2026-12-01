@@ -1,6 +1,7 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/first_person_controller.gd" id="1_player"]
+[ext_resource type="Script" path="res://scripts/FirstPersonArms.cs" id="2_arms"]
 
 [sub_resource type="CapsuleShape3D" id="Capsule_player"]
 radius = 0.34
@@ -20,6 +21,9 @@ position = Vector3(0, 1.57, 0)
 current = true
 near = 0.03
 far = 50000.0
+
+[node name="FirstPersonArms" type="Node" parent="."]
+script = ExtResource("2_arms")
 
 [node name="Hud" type="CanvasLayer" parent="."]
 

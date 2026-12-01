@@ -9,6 +9,7 @@ extends CharacterBody3D
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
+@onready var arms: Node = get_node_or_null("FirstPersonArms")
 
 var _gravity := 19.6
 var _jump_held := false
@@ -32,10 +33,23 @@ func _input(event: InputEvent) -> void:
         _mouse_look_enabled = false
         Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
         get_viewport().set_input_as_handled()
+    elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_Q:
+        if _mouse_look_enabled and arms != null and arms.TryCast():
+            get_viewport().set_input_as_handled()
+    elif event is InputEventKey and event.pressed and not event.echo and _mouse_look_enabled and arms != null:
+        if event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_4:
+            if arms.TryWeaponAnimation(event.physical_keycode - KEY_1 + 1):
+                get_viewport().set_input_as_handled()
+        elif event.physical_keycode == KEY_V:
+            arms.TogglePreviewWeapons()
+            get_viewport().set_input_as_handled()
     elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
         if not _mouse_look_enabled:
             _mouse_look_enabled = true
             Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+            get_viewport().set_input_as_handled()
+        elif arms != null:
+            arms.TryAttack()
             get_viewport().set_input_as_handled()
 
 func _physics_process(delta: float) -> void:

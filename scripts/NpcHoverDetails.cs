@@ -61,6 +61,9 @@ public static class NpcHoverDetails
         string occupation = Field(person, "service") ?? "";
         string subtitle = string.Join(" · ",
             new[] { race, gender, occupation }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        if(TryGet(person,"previewResident",out var preview)&&preview.ValueKind==JsonValueKind.True)
+            return new Card(name,subtitle,
+                TryGet(person,"town",out var district) ? Field(district,"place")??"" : "",null,null);
 
         if (!TryGet(person, "details", out var details))
         {
